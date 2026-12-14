@@ -256,6 +256,7 @@ async function processSepmQuestion(params: {
 }): Promise<{
   answer: string;
   sources: VerifiedSource[];
+  format: string;
   outOfScope: boolean;
   ambiguous: boolean;
 }> {
@@ -266,6 +267,7 @@ async function processSepmQuestion(params: {
     return {
       answer: scopeCheck.message || 'This topic is not available in the provided SEPM textbook/reference material.',
       sources: [],
+      format: answerFormat,
       outOfScope: scopeCheck.status === 'out_of_scope',
       ambiguous: scopeCheck.status === 'ambiguous',
     };
@@ -281,6 +283,7 @@ async function processSepmQuestion(params: {
   const effectiveQuestion = followUp && lastTopicQuestion ? `${lastTopicQuestion} (${question})` : question;
 
   const questionAnalysis = analyzeQuestion(effectiveQuestion, moduleFilter, answerFormat);
+  const effectiveFormat = questionAnalysis.taskType === 'only_diagram' ? 'only_diagram' : answerFormat;
   const { evidence, analysis } = await retrieveUnifiedEvidence(
     retrievalQuery,
     moduleFilter,
@@ -300,6 +303,7 @@ async function processSepmQuestion(params: {
     return {
       answer: fallbackAnswer,
       sources: [],
+      format: effectiveFormat,
       outOfScope: false,
       ambiguous: false,
     };
@@ -311,6 +315,7 @@ async function processSepmQuestion(params: {
   return {
     answer: generated.answer,
     sources,
+    format: effectiveFormat,
     outOfScope: generated.usedGeneralFallback,
     ambiguous: false,
   };
@@ -568,7 +573,7 @@ app.post('/api/conversations/:id/messages', async (req, res) => {
       text: result.answer,
       sources: result.sources,
       timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-      format: answerFormat,
+      format: result.format,
       module: moduleFilter,
       outOfScope: result.outOfScope,
       ambiguous: result.ambiguous,
@@ -654,7 +659,7 @@ app.post('/api/conversations/:id/regenerate', async (req, res) => {
       text: result.answer,
       sources: result.sources,
       timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-      format: answerFormat,
+      format: result.format,
       module: moduleFilter,
       outOfScope: result.outOfScope,
       ambiguous: result.ambiguous,

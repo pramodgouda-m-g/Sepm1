@@ -29,15 +29,16 @@ const VTU_WEIGHTAGE_OPTIONS: ReadonlyArray<{
   subtitle: string;
   badge: string;
 }> = [
-  { value: 'academic', label: 'Auto (VTU)', subtitle: 'Auto-detect from question', badge: '' },
+  { value: 'academic', label: 'Auto (VTU)', subtitle: 'Simple & easy answers', badge: '' },
   { value: '2_marks', label: '2 Marks', subtitle: 'Short Definitions', badge: 'VTU 2-Mark · Short Definition' },
   { value: '5_marks', label: '5 Marks', subtitle: 'Structured Points', badge: 'VTU 5-Mark · Structured Points' },
   { value: '10_marks', label: '10 Marks', subtitle: 'Detailed Essays + Diagrams', badge: 'VTU 10-Mark · Detailed Essay' },
 ];
 
-const WEIGHTAGE_BADGE_MAP: Record<string, string> = Object.fromEntries(
-  VTU_WEIGHTAGE_OPTIONS.filter(o => o.badge).map(o => [o.value, o.badge])
-);
+const WEIGHTAGE_BADGE_MAP: Record<string, string> = {
+  ...Object.fromEntries(VTU_WEIGHTAGE_OPTIONS.filter(o => o.badge).map(o => [o.value, o.badge])),
+  only_diagram: 'Diagram Only',
+};
 
 function readInitialWeightage(): ExamWeightage {
   if (typeof window === 'undefined') return 'academic';

@@ -106,15 +106,33 @@ function cosineSimilarity(a: number[], b: number[]): number {
   return denom > 0 ? dot / denom : 0;
 }
 
+const queryEmbeddingCache = new Map<string, number[]>();
+
 async function embedQuery(query: string, aiClient?: GoogleGenAI): Promise<number[] | null> {
   if (!aiClient || !process.env.GEMINI_API_KEY) return null;
+  const cacheKey = query.trim().toLowerCase();
+  const cached = queryEmbeddingCache.get(cacheKey);
+  if (cached) return cached;
+
   try {
-    const res = await aiClient.models.embedContent({
-      model: 'gemini-embedding-2',
-      contents: query,
-    });
+    const res = await Promise.race([
+      aiClient.models.embedContent({
+        model: 'gemini-embedding-2',
+        contents: query,
+      }),
+      new Promise<null>(resolve => setTimeout(() => resolve(null), 1500)),
+    ]);
+    if (!res) return null;
     const vec = res.embeddings?.[0]?.values;
-    return Array.isArray(vec) && vec.length > 0 ? vec : null;
+    if (Array.isArray(vec) && vec.length > 0) {
+      if (queryEmbeddingCache.size >= 64) {
+        const firstKey = queryEmbeddingCache.keys().next().value;
+        if (firstKey !== undefined) queryEmbeddingCache.delete(firstKey);
+      }
+      queryEmbeddingCache.set(cacheKey, vec);
+      return vec;
+    }
+    return null;
   } catch {
     return null;
   }
@@ -198,7 +216,8 @@ export async function retrieveFromFullPdfIndex(
     chapterNumbers,
     includeSummaryChunks,
   });
-  const queryVec = await embedQuery(query, options?.aiClient);
+  const hasAnyChunkEmbeddings = allChunks.some(c => Array.isArray(c.embedding) && c.embedding.length > 0);
+  const queryVec = hasAnyChunkEmbeddings ? await embedQuery(query, options?.aiClient) : null;
 
   interface ScoredChunk {
     chunk: IndexedChunkRecord;

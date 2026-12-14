@@ -569,6 +569,7 @@ export function activateIndexVersionAndCleanup(
     db.prepare('DELETE FROM textbook_chunks WHERE textbook_id = ? AND index_version <> ?').run(textbookId, newVersion);
     db.prepare('DELETE FROM chunks_fts WHERE textbook_id = ? AND index_version <> ?').run(textbookId, newVersion);
     db.exec('COMMIT');
+    invalidateActiveChunksCache();
   } catch (err) {
     db.exec('ROLLBACK');
     throw err;
@@ -654,14 +655,42 @@ export function getTextbookCoverageReport() {
   });
 }
 
-export function hasActiveIndexedChunks(): boolean {
-  const row: any = db.prepare(`
-    SELECT COUNT(*) AS cnt
+let activeChunksCache: IndexedChunkRecord[] | null = null;
+let activeChunkByKeyCache: Map<string, IndexedChunkRecord> | null = null;
+
+export function invalidateActiveChunksCache() {
+  activeChunksCache = null;
+  activeChunkByKeyCache = null;
+}
+
+function ensureActiveChunksCache(): IndexedChunkRecord[] {
+  if (activeChunksCache) return activeChunksCache;
+  const rows: any[] = db.prepare(`
+    SELECT c.*
     FROM textbook_chunks c
     JOIN textbooks t ON t.id = c.textbook_id AND t.active_index_version = c.index_version
     WHERE t.active_index_version > 0
+    ORDER BY c.textbook_id ASC, c.chunk_index ASC
+  `).all();
+  const mapped = rows.map(mapChunkRow);
+  const byKey = new Map<string, IndexedChunkRecord>();
+  for (const c of mapped) {
+    byKey.set(`${c.textbookId}:${c.indexVersion}:${c.chunkIndex}`, c);
+  }
+  activeChunksCache = mapped;
+  activeChunkByKeyCache = byKey;
+  return mapped;
+}
+
+export function hasActiveIndexedChunks(): boolean {
+  if (activeChunksCache) return activeChunksCache.length > 0;
+  const row: any = db.prepare(`
+    SELECT 1 AS ok
+    FROM textbooks
+    WHERE active_index_version > 0 AND total_chunks > 0
+    LIMIT 1
   `).get();
-  return Number(row?.cnt ?? 0) > 0;
+  return Boolean(row?.ok);
 }
 
 export function getActiveChunks(options?: {
@@ -670,37 +699,28 @@ export function getActiveChunks(options?: {
   chapterNumbers?: number[];
   includeSummaryChunks?: boolean;
 }): IndexedChunkRecord[] {
-  let sql = `
-    SELECT c.*
-    FROM textbook_chunks c
-    JOIN textbooks t ON t.id = c.textbook_id AND t.active_index_version = c.index_version
-    WHERE t.active_index_version > 0
-  `;
-  const params: any[] = [];
+  const all = ensureActiveChunksCache();
+  const chapterSet =
+    options?.chapterNumbers && options.chapterNumbers.length > 0
+      ? new Set(options.chapterNumbers)
+      : null;
 
-  if (!options?.includeSummaryChunks) {
-    sql += ` AND COALESCE(c.chunk_kind, 'explanatory') = 'explanatory'`;
-  } else {
-    sql += ` AND COALESCE(c.chunk_kind, 'explanatory') IN ('explanatory', 'summary')`;
-  }
+  return all.filter(c => {
+    const kind = c.chunkKind || 'explanatory';
+    if (!options?.includeSummaryChunks) {
+      if (kind !== 'explanatory') return false;
+    } else if (kind !== 'explanatory' && kind !== 'summary') {
+      return false;
+    }
 
-  if (options?.textbookId) {
-    sql += ' AND c.textbook_id = ?';
-    params.push(options.textbookId);
-  }
-  if (options?.chapterNumbers && options.chapterNumbers.length > 0) {
-    const placeholders = options.chapterNumbers.map(() => '?').join(', ');
-    sql += ` AND c.chapter_number IN (${placeholders})`;
-    params.push(...options.chapterNumbers);
-  } else if (options?.moduleFilter && options.moduleFilter > 0) {
-    sql += ' AND c.module = ?';
-    params.push(options.moduleFilter);
-  }
-
-  sql += ' ORDER BY c.textbook_id ASC, c.chunk_index ASC';
-
-  const rows: any[] = db.prepare(sql).all(...params);
-  return rows.map(mapChunkRow);
+    if (options?.textbookId && c.textbookId !== options.textbookId) return false;
+    if (chapterSet) {
+      if (c.chapterNumber === null || !chapterSet.has(c.chapterNumber)) return false;
+    } else if (options?.moduleFilter && options.moduleFilter > 0) {
+      if (c.module !== options.moduleFilter) return false;
+    }
+    return true;
+  });
 }
 
 export function searchActiveChunksFts(
@@ -750,6 +770,10 @@ export function searchActiveChunksFts(
 }
 
 export function getAdjacentChunk(textbookId: TextbookId, indexVersion: number, chunkIndex: number): IndexedChunkRecord | null {
+  if (activeChunkByKeyCache) {
+    const hit = activeChunkByKeyCache.get(`${textbookId}:${indexVersion}:${chunkIndex}`);
+    if (hit) return hit;
+  }
   const row: any = db.prepare(`
     SELECT * FROM textbook_chunks
     WHERE textbook_id = ? AND index_version = ? AND chunk_index = ?

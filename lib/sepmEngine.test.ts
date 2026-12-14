@@ -4,7 +4,9 @@ import {
   analyzeQuestion,
   buildVerifiedSources,
   deriveConversationTitle,
+  extractOnlyMermaidBlock,
   isFollowUpInstruction,
+  isOnlyDiagramRequest,
   parseUsedSourceIndices,
   retrieveUnifiedEvidence,
   shouldIncludeDiagram,
@@ -153,4 +155,36 @@ test('all VTU BCS501 PYQs cover all 5 modules, pass scope validation, and map to
     assert.equal(analysis.marks, pyq.marks, `Expected marks=${pyq.marks} for PYQ ${pyq.id}`);
     assert.equal(shouldIncludeDiagram(pyq.question, [], analysis), true);
   }
+});
+
+test('only_diagram detection handles explicit diagram-only prompts, follow-ups, and strips prose', () => {
+  const diagramOnlyQueries = [
+    'only diagram for waterfall model',
+    'diagram only for SDLC',
+    'just give me the flowchart of risk management',
+    'draw neat diagram of spiral model',
+    'flowchart of extreme programming',
+    'Explain Waterfall model in detail (only diagram)',
+  ];
+  for (const q of diagramOnlyQueries) {
+    assert.equal(isOnlyDiagramRequest(q), true, `Expected diagram-only for: ${q}`);
+    assert.equal(analyzeQuestion(q, 0, '5_marks').taskType, 'only_diagram');
+  }
+
+  const nonDiagramOnly = [
+    'What is Waterfall model?',
+    'Explain SDLC with a neat diagram',
+    'Compare Waterfall and Spiral models with neat diagrams',
+  ];
+  for (const q of nonDiagramOnly) {
+    assert.equal(isOnlyDiagramRequest(q), false, `Expected NOT diagram-only for: ${q}`);
+  }
+
+  assert.equal(validateSyllabusAndScope('only diagram', false).status, 'ambiguous');
+  assert.equal(validateSyllabusAndScope('only diagram', true).valid, true);
+  assert.equal(validateSyllabusAndScope('show me just the flowchart without explanation', true).valid, true);
+
+  const messyLlmReply = `Here is your diagram:\n\n## Diagram / Flowchart\n\`\`\`mermaid\nflowchart LR\n  A[Communication] --> B[Planning]\n\`\`\`\n\nThis shows the flow.`;
+  const stripped = extractOnlyMermaidBlock(messyLlmReply, []);
+  assert.equal(stripped, '```mermaid\nflowchart LR\n  A[Communication] --> B[Planning]\n```');
 });
